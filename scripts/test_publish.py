@@ -21,11 +21,34 @@ class PublishTest(unittest.TestCase):
             (d / "package.json").write_text(json.dumps({"name": f"@fission-systems/{name}", "version": "1.2.0"}))
         self.calls = []
 
-    def run_publish(self, published: set[str], **kwargs):
+    def run_publish(self, published: set[str], scan_checks: int = 0, **kwargs):
+        """The registry lists a new package only after `scan_checks` lookups,
+        as npm does while it scans a new version."""
+        hidden = {}
+
+        def is_published(name, version):
+            if hidden.get(name, 0) > 0:
+                hidden[name] -= 1
+                return False
+            return name in published or name in hidden
+
+        def npm_publish(directory, args):
+            self.calls.append((directory.name, args))
+            hidden[f"@fission-systems/{directory.name}"] = scan_checks
+
+        self.now = 0.0
+        self.sleeps = []
+
+        def sleep(seconds):
+            self.sleeps.append(seconds)
+            self.now += seconds
+
         return publish.publish(
             self.packages,
-            is_published=lambda name, version: name in published,
-            npm_publish=lambda directory, args: self.calls.append((directory.name, args)),
+            is_published=is_published,
+            npm_publish=npm_publish,
+            sleep=sleep,
+            clock=lambda: self.now,
             **kwargs,
         )
 
@@ -33,6 +56,21 @@ class PublishTest(unittest.TestCase):
         self.run_publish(set())
         self.assertEqual([name for name, _ in self.calls], ["cli-darwin-arm64", "cli-win32-x64", "cli"])
         self.assertEqual(self.calls[0][1], ["--access", "public"])
+
+    def test_publishes_the_wrapper_only_once_the_platform_packages_are_listed(self):
+        self.run_publish(set(), scan_checks=3)
+        self.assertEqual([name for name, _ in self.calls], ["cli-darwin-arm64", "cli-win32-x64", "cli"])
+        self.assertEqual(len(self.sleeps), 3)
+
+    def test_gives_up_when_a_platform_package_is_never_listed(self):
+        with self.assertRaisesRegex(publish.PublishError, "not listed.*cli-darwin-arm64"):
+            self.run_publish(set(), scan_checks=10_000)
+        self.assertEqual([name for name, _ in self.calls], ["cli-darwin-arm64", "cli-win32-x64"])
+        self.assertLessEqual(self.now, publish.LISTING_TIMEOUT_S + publish.LISTING_INTERVAL_S)
+
+    def test_a_dry_run_does_not_wait(self):
+        self.run_publish(set(), scan_checks=10_000, dry_run=True)
+        self.assertEqual(self.sleeps, [])
 
     def test_skips_versions_the_registry_already_has(self):
         done = self.run_publish({"@fission-systems/cli-darwin-arm64"})

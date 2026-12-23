@@ -6,6 +6,11 @@
 A version the registry already has is skipped, so a run that stopped half way
 is finished by running it again. A failure stops the run, so
 @fission-systems/cli is only published once everything it depends on is there.
+
+npm lists a new version only after it has scanned it, which takes minutes and
+longer for a large package. The wrapper is therefore published only once the
+registry lists every platform package: npm skips an optional dependency it
+cannot find, and that install would have no binary.
 """
 
 from __future__ import annotations
@@ -16,12 +21,15 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 REGISTRY = "https://registry.npmjs.org"
 WRAPPER = "cli"
+LISTING_TIMEOUT_S = 30 * 60
+LISTING_INTERVAL_S = 30
 
 
 class PublishError(Exception):
@@ -68,7 +76,31 @@ def check_executables(directories: list[Path]) -> None:
             raise PublishError(f"{binary} is not executable")
 
 
-def publish(packages: Path, *, is_published=is_published, npm_publish=npm_publish, dry_run: bool = False) -> list[str]:
+def wait_until_listed(names: list[str], version: str, is_published, sleep, clock) -> None:
+    deadline = clock() + LISTING_TIMEOUT_S
+    missing = list(names)
+    while True:
+        missing = [name for name in missing if not is_published(name, version)]
+        if not missing:
+            return
+        if clock() >= deadline:
+            raise PublishError(
+                f"version {version} is still not listed for {', '.join(missing)}; "
+                f"@fission-systems/{WRAPPER} was not published. Run again once the registry lists them."
+            )
+        print(f"waiting for npm to list {', '.join(missing)}", flush=True)
+        sleep(LISTING_INTERVAL_S)
+
+
+def publish(
+    packages: Path,
+    *,
+    is_published=is_published,
+    npm_publish=npm_publish,
+    dry_run: bool = False,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> list[str]:
     """Publish what the registry does not have yet; return it as name@version."""
     directories = sorted(
         (d for d in packages.iterdir() if (d / "package.json").is_file()),
@@ -76,12 +108,17 @@ def publish(packages: Path, *, is_published=is_published, npm_publish=npm_publis
     )
     check_executables(directories)
     done = []
+    platforms = []
     for directory in directories:
         manifest = json.loads((directory / "package.json").read_text())
         name, version = manifest["name"], manifest["version"]
+        if directory.name != WRAPPER:
+            platforms.append(name)
         if is_published(name, version):
             print(f"{name}@{version} is already published; skipping", flush=True)
             continue
+        if directory.name == WRAPPER and not dry_run:
+            wait_until_listed(platforms, version, is_published, sleep, clock)
         npm_publish(directory, ["--access", "public", *(["--dry-run"] if dry_run else [])])
         done.append(f"{name}@{version}")
     return done

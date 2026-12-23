@@ -69,7 +69,8 @@ jobs:
   publish:
     needs: packages
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # publish.py waits up to 30 minutes for npm to list the platform packages.
+    timeout-minutes: 45
     environment: npm
     permissions:
       contents: read
