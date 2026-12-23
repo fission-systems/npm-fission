@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Launcher tests
+        run: node --test
+      - name: Packaging tests
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -m unittest discover -s scripts -v
+
+  latest:
+    name: Latest release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh api repos/fission-systems/Fission/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
+
+  packages:
+    needs: [test, latest]
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ needs.latest.outputs.tag }}

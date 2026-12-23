@@ -1,0 +1,95 @@
+name: Publish
+
+# Publish the npm packages of the latest Fission release.
+#
+# The packages are built from the release's archives, checked against its
+# SHA256SUMS, installed and run on every platform (packages.yml), and only then
+# published with npm trusted publishing: no npm token is stored anywhere.
+# publish.py skips versions the registry already has, so running this again is
+# safe.
+#
+# Fission's "Release downstream" workflow dispatches this when a release is
+# published; the weekly schedule catches up.
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('release {0}{1} [{2}]', inputs.tag || 'latest', inputs.dry_run && ' (dry-run)' || '', inputs.request_id)
+      || 'scheduled check' }}
+
+on:
+  schedule:
+    - cron: "23 6 * * 3"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Fission release tag (empty for the latest release)
+        type: string
+        default: ""
+      sha:
+        description: The commit the release's release.json names (checked when set)
+        type: string
+        default: ""
+      dry_run:
+        description: Build, install and check only; publish nothing
+        type: boolean
+        default: false
+      request_id:
+        description: Set by Fission's Release downstream workflow to find this run
+        type: string
+        default: ""
+      latest:
+        description: Set by Release downstream (informational; checked again here)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    # First-party: the check tracks Fission main.
+    uses: fission-systems/Fission/.github/workflows/release-identity.yml@main # zizmor: ignore[unpinned-uses]
+    with:
+      tag: ${{ inputs.tag }}
+      sha: ${{ inputs.sha }}
+      follow_latest: true
+
+  packages:
+    needs: release
+    if: needs.release.outputs.proceed == 'true'
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      # npm trusted publishing and its provenance.
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages
+      - name: Publish
+        env:
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          set -euo pipefail
+          tar -xf packages.tar
+          npm --version
+          python3 scripts/publish.py packages ${DRY_RUN:+"$DRY_RUN"}

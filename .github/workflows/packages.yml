@@ -1,0 +1,70 @@
+name: Packages
+
+# Build the npm packages from one Fission release and use them on every
+# platform they are for. ci.yml and publish.yml both go through here, so what
+# is published is what was installed and run.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Fission release tag
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Packages from the release archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -R fission-systems/Fission -D "$RUNNER_TEMP/assets" \
+            -p SHA256SUMS -p 'fission-*-apple-darwin.tar.gz' -p 'fission-*-linux-gnu.tar.gz' \
+            -p 'fission-x86_64-pc-windows-msvc.zip'
+          python3 scripts/make_packages.py "$TAG" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/packages"
+          # A tar keeps the executable bit, which an artifact of loose files drops.
+          tar -C "$RUNNER_TEMP" -cf packages.tar packages
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages
+          path: packages.tar
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages
+      - name: Install and use the packages
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tar -xf packages.tar
+          python=$(command -v python3 || command -v python)
+          "$python" scripts/smoke.py "$TAG" packages

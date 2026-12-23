@@ -1,0 +1,31 @@
+{
+  "name": "@fission-systems/cli",
+  "version": "0.0.0",
+  "description": "Fission binary analysis and decompiler CLI, with its MCP server (fission_cli mcp)",
+  "keywords": [
+    "decompiler",
+    "disassembler",
+    "reverse-engineering",
+    "binary-analysis",
+    "mcp",
+    "mcp-server"
+  ],
+  "homepage": "https://fission-systems.dev/",
+  "bugs": "https://github.com/fission-systems/Fission/issues",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fission-systems/npm-fission.git"
+  },
+  "mcpName": "io.github.fission-systems/fission",
+  "bin": {
+    "fission_cli": "bin/fission_cli.js"
+  },
+  "files": [
+    "bin",
+    "lib"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
